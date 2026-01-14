@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Walmart Luminate 销售报表</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+    body { font-family: 'Inter', sans-serif; background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%); min-height: 100vh; }
+    .card { background: white; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1), 0 1px 2px rgba(0,0,0,0.06); }
+    .stat-card { transition: transform 0.2s, box-shadow 0.2s; }
+    .stat-card:hover { transform: translateY(-2px); box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+    .tab-active { background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%); color: white; }
+    .btn-clear { background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); }
+    .filter-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; background: #dbeafe; color: #1d4ed8; border-radius: 9999px; font-size: 12px; margin: 2px; }
+    .top-item:hover { background: #f8fafc; }
+    .growth-up { color: #10b981; }
+    .growth-down { color: #ef4444; }
+    .rank-gold { background: linear-gradient(135deg, #fef3c7 0%, #fcd34d 100%); color: #92400e; }
+    .rank-silver { background: linear-gradient(135deg, #f3f4f6 0%, #d1d5db 100%); color: #374151; }
+    .rank-bronze { background: linear-gradient(135deg, #fed7aa 0%, #fb923c 100%); color: #9a3412; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+    .loading { opacity: 0.5; pointer-events: none; }
+    select { min-width: 140px; }
+  </style>
+</head>
+<body class="p-4 md:p-6">
+  <!-- 登录弹窗 -->
+  <div id="login_modal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+    <div class="bg-white rounded-2xl shadow-2xl p-8 w-[360px]">
+      <div class="text-center mb-6">
+        <div class="text-4xl mb-3">🔐</div>
+        <h2 class="text-xl font-bold text-gray-800">Walmart Luminate</h2>
+        <p class="text-sm text-gray-500 mt-1">请输入访问密码</p>
+      </div>
+      <div class="space-y-4">
+        <input type="password" id="login_password" placeholder="输入密码" 
+               class="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
+               onkeypress="if(event.key==='Enter')doLogin()">
+        <button onclick="doLogin()" class="w-full py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition">
+          登 录
+        </button>
+        <p id="login_error" class="text-red-500 text-sm text-center hidden">密码错误，请重试</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="main_content" class="hidden">
+  <div class="max-w-[1600px] mx-auto">
+    <!-- Header -->
+    <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-gray-800">📊 Walmart Luminate 销售报表</h1>
+        <p class="text-sm text-gray-500" id="update_time">加载中...</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="connection_status" class="px-3 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-700">⏳ 连接中...</span>
+        <button onclick="exportToExcel()" class="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-medium">📥 导出Excel</button>
+        <button onclick="loadAllData()" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium">🔄 刷新</button>
+        <button onclick="logout()" class="px-4 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600 text-sm font-medium">🚪 退出</button>
+      </div>
+    </div>
+
+    <!-- KPI Cards -->
+    <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-4 mb-6">
+      <div class="card stat-card p-4"><p class="text-xs text-gray-500 mb-1">今年销售额</p><p class="text-lg font-bold text-blue-600" id="kpi_ty_sales">-</p></div>
+      <div class="card stat-card p-4"><p class="text-xs text-gray-500 mb-1">去年销售额</p><p class="text-lg font-bold text-gray-600" id="kpi_ly_sales">-</p></div>
+      <div class="card stat-card p-4"><p class="text-xs text-gray-500 mb-1">同比增长</p><p class="text-lg font-bold" id="kpi_yoy">-</p></div>
+      <div class="card stat-card p-4"><p class="text-xs text-gray-500 mb-1">销售数量</p><p class="text-lg font-bold text-purple-600" id="kpi_qty">-</p></div>
+      <div class="card stat-card p-4"><p class="text-xs text-gray-500 mb-1">在售商品</p><p class="text-lg font-bold text-orange-600" id="kpi_items">-</p></div>
+      <div class="card stat-card p-4"><p class="text-xs text-gray-500 mb-1">覆盖门店</p><p class="text-lg font-bold text-teal-600" id="kpi_stores">-</p></div>
+      <div class="card stat-card p-4"><p class="text-xs text-gray-500 mb-1">在手库存</p><p class="text-lg font-bold text-indigo-600" id="kpi_inventory">-</p></div>
+      <div class="card stat-card p-4"><p class="text-xs text-gray-500 mb-1">库存价值</p><p class="text-lg font-bold text-pink-600" id="kpi_inv_value">-</p></div>
+    </div>
+
+    <!-- Tabs -->
+    <div class="flex gap-2 mb-4 flex-wrap">
+      <button onclick="switchTab('time')" id="tab_time" class="px-4 py-2 rounded-lg font-medium text-sm tab-active">📅 时间维度</button>
+      <button onclick="switchTab('product')" id="tab_product" class="px-4 py-2 rounded-lg font-medium text-sm bg-gray-100 text-gray-600 hover:bg-gray-200">🏷️ 产品维度</button>
+      <button onclick="switchTab('inventory')" id="tab_inventory" class="px-4 py-2 rounded-lg font-medium text-sm bg-gray-100 text-gray-600 hover:bg-gray-200">📦 库存明细</button>
+      <button onclick="switchTab('orders')" id="tab_orders" class="px-4 py-2 rounded-lg font-medium text-sm bg-gray-100 text-gray-600 hover:bg-gray-200">📋 订单状态</button>
+    </div>
+
+    <!-- ==================== 时间维度 Tab ==================== -->
+    <div id="content_time" class="space-y-4">
+      <div class="card p-4">
+        <div class="flex flex-wrap items-center gap-4">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-medium text-gray-600">⏱️ 时间维度:</span>
+            <select id="time_dimension" onchange="onTimeDimensionChange()" class="border rounded-lg px-3 py-1.5 text-sm">
+              <option value="week">按周</option>
+              <option value="month">按月</option>
+              <option value="quarter">按季度</option>
+              <option value="year">按年</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-medium text-gray-600">📆 时间段:</span>
+            <select id="time_period" onchange="onTimePeriodChange()" class="border rounded-lg px-3 py-1.5 text-sm">
+              <option value="">全部时间</option>
+            </select>
+          </div>
+          <div id="time_active_filters" class="flex-1 flex items-center gap-2 flex-wrap"></div>
+          <button onclick="clearTimeFilters()" class="btn-clear px-3 py-1.5 text-white rounded-lg text-sm font-medium">✕ 清除筛选</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="card p-4"><h3 class="font-semibold text-gray-700 mb-3">📈 销售趋势 (TY vs LY)</h3><div class="h-[300px]"><canvas id="salesChart"></canvas></div></div>
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-semibold text-gray-700">🏆 TOP 20 产品销售排行</h3>
+            <button onclick="exportTop20()" class="text-xs text-blue-600 hover:text-blue-800">导出此表</button>
+          </div>
+          <div class="overflow-auto max-h-[300px]">
+            <table class="w-full text-sm">
+              <thead class="bg-gray-50 sticky top-0"><tr><th class="p-2 text-left font-medium text-gray-600 w-10">#</th><th class="p-2 text-left font-medium text-gray-600">商品</th><th class="p-2 text-right font-medium text-gray-600">TY销售额</th><th class="p-2 text-right font-medium text-gray-600">同比</th></tr></thead>
+              <tbody id="top20_table"><tr><td colspan="4" class="p-4 text-center text-gray-400">加载中...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3"><h3 class="font-semibold text-gray-700">📊 时间维度销售明细</h3><button onclick="exportTimeSales()" class="text-xs text-blue-600 hover:text-blue-800">导出此表</button></div>
+        <div class="overflow-auto max-h-[400px]">
+          <table class="w-full text-sm">
+            <thead class="bg-gray-50 sticky top-0"><tr><th class="p-2 text-left font-medium text-gray-600">时间段</th><th class="p-2 text-right font-medium text-gray-600">TY 销售额</th><th class="p-2 text-right font-medium text-gray-600">LY 销售额</th><th class="p-2 text-right font-medium text-gray-600">同比增长</th><th class="p-2 text-right font-medium text-gray-600">TY 数量</th><th class="p-2 text-right font-medium text-gray-600">LY 数量</th></tr></thead>
+            <tbody id="time_sales_table"><tr><td colspan="6" class="p-4 text-center text-gray-400">加载中...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 产品维度 Tab ==================== -->
+    <div id="content_product" class="hidden space-y-4">
+      <div class="card p-4">
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-medium text-gray-600">🏢 部门:</span>
+            <select id="filter_dept" onchange="onDeptChange()" class="border rounded-lg px-3 py-1.5 text-sm"><option value="all">全部</option></select>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-medium text-gray-600">📦 大类:</span>
+            <select id="filter_cat" onchange="onCatChange()" class="border rounded-lg px-3 py-1.5 text-sm"><option value="all">全部</option></select>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-medium text-gray-600">🔖 小类:</span>
+            <select id="filter_subcat" onchange="onSubcatChange()" class="border rounded-lg px-3 py-1.5 text-sm"><option value="all">全部</option></select>
+          </div>
+          <div class="border-l pl-3 flex items-center gap-2">
+            <span class="text-sm font-medium text-gray-600">⏱️ 时间:</span>
+            <select id="product_time_dim" onchange="onProductTimeDimChange()" class="border rounded-lg px-3 py-1.5 text-sm">
+              <option value="">不限</option>
+              <option value="week">按周</option>
+              <option value="month">按月</option>
+              <option value="quarter">按季度</option>
+              <option value="year">按年</option>
+            </select>
+            <select id="product_period" onchange="onProductPeriodChange()" class="border rounded-lg px-3 py-1.5 text-sm" disabled><option value="">选择时间段</option></select>
+          </div>
+          <div id="product_active_filters" class="flex-1 flex items-center gap-1 flex-wrap"></div>
+          <button onclick="clearAllProductFilters()" class="btn-clear px-3 py-1.5 text-white rounded-lg text-sm font-medium">✕ 清除全部</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="card p-4"><h3 class="font-semibold text-gray-700 mb-3">🥧 部门销售占比</h3><div class="h-[280px]"><canvas id="deptChart"></canvas></div></div>
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-3"><h3 class="font-semibold text-gray-700">📋 部门销售汇总</h3><button onclick="exportDeptSummary()" class="text-xs text-blue-600 hover:text-blue-800">导出此表</button></div>
+          <div class="overflow-auto max-h-[280px]">
+            <table class="w-full text-sm">
+              <thead class="bg-gray-50 sticky top-0"><tr><th class="p-2 text-left font-medium text-gray-600">部门</th><th class="p-2 text-right font-medium text-gray-600">TY销售额</th><th class="p-2 text-right font-medium text-gray-600">LY销售额</th><th class="p-2 text-right font-medium text-gray-600">商品数</th></tr></thead>
+              <tbody id="dept_table"><tr><td colspan="4" class="p-4 text-center text-gray-400">加载中...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3"><h3 class="font-semibold text-gray-700">📦 商品销售明细</h3><button onclick="exportProductDetail()" class="text-xs text-blue-600 hover:text-blue-800">导出此表</button></div>
+        <div class="overflow-auto max-h-[400px]">
+          <table class="w-full text-sm">
+            <thead class="bg-gray-50 sticky top-0"><tr><th class="p-2 text-left font-medium text-gray-600">商品编号</th><th class="p-2 text-left font-medium text-gray-600">商品名称</th><th class="p-2 text-left font-medium text-gray-600">部门</th><th class="p-2 text-left font-medium text-gray-600">大类</th><th class="p-2 text-right font-medium text-gray-600">TY销售额</th><th class="p-2 text-right font-medium text-gray-600">LY销售额</th><th class="p-2 text-right font-medium text-gray-600">同比</th></tr></thead>
+            <tbody id="product_table"><tr><td colspan="7" class="p-4 text-center text-gray-400">加载中...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 库存明细 Tab ==================== -->
+    <div id="content_inventory" class="hidden">
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3"><h3 class="font-semibold text-gray-700">📦 库存明细</h3><button onclick="exportInventory()" class="text-xs text-blue-600 hover:text-blue-800">导出此表</button></div>
+        <div class="overflow-auto max-h-[600px]">
+          <table class="w-full text-sm">
+            <thead class="bg-gray-50 sticky top-0"><tr><th class="p-2 text-left font-medium text-gray-600">商品编号</th><th class="p-2 text-left font-medium text-gray-600">商品名称</th><th class="p-2 text-left font-medium text-gray-600">部门</th><th class="p-2 text-left font-medium text-gray-600">大类</th><th class="p-2 text-right font-medium text-gray-600">在手库存</th><th class="p-2 text-right font-medium text-gray-600">在途库存</th><th class="p-2 text-right font-medium text-gray-600">在单库存</th></tr></thead>
+            <tbody id="inventory_table"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 订单状态 Tab ==================== -->
+    <div id="content_orders" class="hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="card p-4"><h3 class="font-semibold text-gray-700 mb-3">📋 订单状态分布</h3><div class="h-[300px]"><canvas id="ordersChart"></canvas></div></div>
+        <div class="card p-4"><h3 class="font-semibold text-gray-700 mb-3">📊 订单统计</h3><div id="orders_stats" class="grid grid-cols-2 gap-3"></div></div>
+      </div>
+    </div>
+  </div>
+  </div> <!-- 关闭 main_content -->
+
+  <script>
+    const API = '/api';
+    let salesChart, deptChart, ordersChart;
+    let salesData = [], top20Data = [], deptData = [], productData = [], inventoryData = [], ordersStatsData = [];
+    let authToken = localStorage.getItem('auth_token') || '';
+
+    // ========== 登录相关 ==========
+    function checkAuth() {
+      if (authToken) {
+        document.getElementById('login_modal').classList.add('hidden');
+        document.getElementById('main_content').classList.remove('hidden');
+        loadAllData();
+      } else {
+        document.getElementById('login_modal').classList.remove('hidden');
+        document.getElementById('main_content').classList.add('hidden');
+      }
+    }
+
+    async function doLogin() {
+      const password = document.getElementById('login_password').value;
+      const errorEl = document.getElementById('login_error');
+      
+      try {
+        const res = await fetch(`${API}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+        const data = await res.json();
+        
+        if (data.success) {
+          authToken = data.token;
+          localStorage.setItem('auth_token', authToken);
+          errorEl.classList.add('hidden');
+          checkAuth();
+        } else {
+          errorEl.classList.remove('hidden');
+        }
+      } catch (e) {
+        errorEl.textContent = '连接失败，请重试';
+        errorEl.classList.remove('hidden');
+      }
+    }
+
+    function logout() {
+      authToken = '';
+      localStorage.removeItem('auth_token');
+      checkAuth();
+    }
+
+    // 带认证的fetch封装
+    async function authFetch(url, options = {}) {
+      const headers = { ...options.headers, 'x-auth-token': authToken };
+      const res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        logout();
+        throw new Error('登录已过期');
+      }
+      return res;
+    }
+
+    const toNum = n => n == null ? null : (typeof n === 'string' ? parseFloat(n) : n);
+    const fmt = n => { n = toNum(n); return n == null || isNaN(n) ? '-' : n.toLocaleString('en-US'); };
+    const fmtMoney = n => { n = toNum(n); return n == null || isNaN(n) ? '-' : '$' + (n >= 1e6 ? (n/1e6).toFixed(2) + 'M' : n >= 1e3 ? (n/1e3).toFixed(1) + 'K' : n.toFixed(0)); };
+    const fmtGrowth = n => {
+      n = toNum(n);
+      if (n == null || isNaN(n)) return '<span class="text-gray-400">-</span>';
+      return `<span class="${n >= 0 ? 'growth-up' : 'growth-down'}">${n >= 0 ? '↑' : '↓'} ${Math.abs(n).toFixed(1)}%</span>`;
+    };
+
+    function switchTab(tab) {
+      ['time', 'product', 'inventory', 'orders'].forEach(t => {
+        document.getElementById(`content_${t}`).classList.toggle('hidden', t !== tab);
+        document.getElementById(`tab_${t}`).classList.toggle('tab-active', t === tab);
+        document.getElementById(`tab_${t}`).classList.toggle('bg-gray-100', t !== tab);
+      });
+    }
+
+    // ==================== 时间维度 ====================
+    async function onTimeDimensionChange() {
+      const dim = document.getElementById('time_dimension').value;
+      await loadPeriods(dim, 'time_period');
+      document.getElementById('time_period').value = '';
+      await Promise.all([loadSalesData(), loadTop20Products()]);
+      updateTimeActiveFilters();
+    }
+
+    async function onTimePeriodChange() {
+      await loadTop20Products();
+      updateTimeActiveFilters();
+    }
+
+    async function loadPeriods(dimension, selectId) {
+      try {
+        const res = await authFetch(`${API}/periods?timeDimension=${dimension}`).then(r => r.json());
+        const select = document.getElementById(selectId);
+        if (res.success && res.data) {
+          select.innerHTML = '<option value="">全部时间</option>' + res.data.map(p => `<option value="${p}">${p}</option>`).join('');
+        }
+      } catch (e) { console.error('Load periods error:', e); }
+    }
+
+    async function loadSalesData() {
+      const dim = document.getElementById('time_dimension').value;
+      try {
+        const res = await authFetch(`${API}/sales?timeDimension=${dim}`).then(r => r.json());
+        if (res.success && res.data) {
+          salesData = res.data.slice(0, 20).reverse();
+          renderSalesChart();
+          renderTimeSalesTable();
+        }
+      } catch (e) { console.error('Load sales error:', e); }
+    }
+
+    async function loadTop20Products() {
+      const dim = document.getElementById('time_dimension').value;
+      const period = document.getElementById('time_period').value;
+      try {
+        let url = `${API}/sales/top20?timeDimension=${dim}`;
+        if (period) url += `&period=${period}`;
+        const res = await authFetch(url).then(r => r.json());
+        if (res.success && res.data) { top20Data = res.data; renderTop20Table(); }
+      } catch (e) { console.error('Load top20 error:', e); }
+    }
+
+    function renderSalesChart() {
+      const ctx = document.getElementById('salesChart').getContext('2d');
+      if (salesChart) salesChart.destroy();
+      salesChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: salesData.map(d => String(d.period)),
+          datasets: [
+            { label: 'TY 销售额', data: salesData.map(d => toNum(d.ty_sales) || 0), backgroundColor: '#3b82f6', borderRadius: 4 },
+            { label: 'LY 销售额', data: salesData.map(d => toNum(d.ly_sales) || 0), backgroundColor: '#94a3b8', borderRadius: 4 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'top' } }, scales: { y: { beginAtZero: true, ticks: { callback: v => fmtMoney(v) } } } }
+      });
+    }
+
+    function renderTimeSalesTable() {
+      const tbody = document.getElementById('time_sales_table');
+      if (!salesData.length) { tbody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-gray-400">暂无数据</td></tr>'; return; }
+      tbody.innerHTML = salesData.slice().reverse().map(d => {
+        const tySales = toNum(d.ty_sales) || 0;
+        const lySales = toNum(d.ly_sales) || 0;
+        const yoy = lySales ? ((tySales - lySales) / lySales * 100) : null;
+        return `<tr class="border-t hover:bg-gray-50"><td class="p-2 font-medium">${d.period}</td><td class="p-2 text-right text-blue-600 font-semibold">${fmtMoney(tySales)}</td><td class="p-2 text-right text-gray-600">${fmtMoney(lySales)}</td><td class="p-2 text-right">${fmtGrowth(yoy)}</td><td class="p-2 text-right">${fmt(d.ty_qty)}</td><td class="p-2 text-right text-gray-500">${fmt(d.ly_qty)}</td></tr>`;
+      }).join('');
+    }
+
+    function renderTop20Table() {
+      const tbody = document.getElementById('top20_table');
+      if (!top20Data || !top20Data.length) { tbody.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-gray-400">暂无数据</td></tr>'; return; }
+      tbody.innerHTML = top20Data.map((d, i) => {
+        const rankClass = i === 0 ? 'rank-gold' : (i === 1 ? 'rank-silver' : (i === 2 ? 'rank-bronze' : 'bg-gray-100 text-gray-600'));
+        const name = d.item_name || d.wm_item_nbr;
+        const tySales = toNum(d.ty_sales) || 0;
+        const yoyGrowth = toNum(d.yoy_growth);
+        return `<tr class="border-t top-item">
+          <td class="p-2 text-center"><span class="${rankClass} px-2 py-0.5 rounded-full text-xs font-bold">${i + 1}</span></td>
+          <td class="p-2"><div class="font-medium text-gray-800 truncate max-w-[200px]" title="${name}">${name}</div><div class="text-xs text-gray-400">${d.wm_item_nbr}</div></td>
+          <td class="p-2 text-right font-semibold text-blue-600">${fmtMoney(tySales)}</td>
+          <td class="p-2 text-right">${fmtGrowth(yoyGrowth)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    function updateTimeActiveFilters() {
+      const container = document.getElementById('time_active_filters');
+      const dim = document.getElementById('time_dimension').value;
+      const period = document.getElementById('time_period').value;
+      const dimLabels = { week: '按周', month: '按月', quarter: '按季度', year: '按年' };
+      let badges = [`<span class="filter-badge">🕐 ${dimLabels[dim]}</span>`];
+      if (period) badges.push(`<span class="filter-badge">📆 ${period}</span>`);
+      container.innerHTML = badges.join('');
+    }
+
+    function clearTimeFilters() {
+      document.getElementById('time_dimension').value = 'week';
+      document.getElementById('time_period').value = '';
+      onTimeDimensionChange();
+    }
+
+    // ==================== 产品维度 ====================
+    async function loadDepartments() {
+      try {
+        const res = await authFetch(`${API}/hierarchy/departments`).then(r => r.json());
+        if (res.success && res.data && res.data.length) {
+          const select = document.getElementById('filter_dept');
+          select.innerHTML = '<option value="all">全部</option>' + res.data.map(d => `<option value="${d.id}">${d.name}</option>`).join('');
+        }
+      } catch (e) { console.error('Load departments error:', e); }
+    }
+
+    async function onDeptChange() {
+      const dept = document.getElementById('filter_dept').value;
+      document.getElementById('filter_cat').innerHTML = '<option value="all">全部</option>';
+      document.getElementById('filter_subcat').innerHTML = '<option value="all">全部</option>';
+      if (dept !== 'all') await loadCategories(dept);
+      await loadProductData();
+    }
+
+    async function loadCategories(dept) {
+      try {
+        const res = await authFetch(`${API}/hierarchy/categories?department=${encodeURIComponent(dept)}`).then(r => r.json());
+        if (res.success && res.data && res.data.length) {
+          document.getElementById('filter_cat').innerHTML = '<option value="all">全部</option>' + res.data.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+        }
+      } catch (e) { console.error('Load categories error:', e); }
+    }
+
+    async function onCatChange() {
+      const dept = document.getElementById('filter_dept').value;
+      const cat = document.getElementById('filter_cat').value;
+      document.getElementById('filter_subcat').innerHTML = '<option value="all">全部</option>';
+      if (cat !== 'all') await loadSubcategories(dept, cat);
+      await loadProductData();
+    }
+
+    async function loadSubcategories(dept, cat) {
+      try {
+        const res = await authFetch(`${API}/hierarchy/subcategories?department=${encodeURIComponent(dept)}&category=${encodeURIComponent(cat)}`).then(r => r.json());
+        if (res.success && res.data && res.data.length) {
+          document.getElementById('filter_subcat').innerHTML = '<option value="all">全部</option>' + res.data.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+        }
+      } catch (e) { console.error('Load subcategories error:', e); }
+    }
+
+    async function onSubcatChange() { await loadProductData(); }
+
+    async function onProductTimeDimChange() {
+      const dim = document.getElementById('product_time_dim').value;
+      const periodSelect = document.getElementById('product_period');
+      if (dim) {
+        periodSelect.disabled = false;
+        await loadPeriods(dim, 'product_period');
+        periodSelect.innerHTML = '<option value="">选择时间段</option>' + periodSelect.innerHTML.replace('<option value="">全部时间</option>', '');
+      } else {
+        periodSelect.disabled = true;
+        periodSelect.innerHTML = '<option value="">选择时间段</option>';
+      }
+      await loadProductData();
+    }
+
+    async function onProductPeriodChange() { await loadProductData(); }
+
+    async function loadProductData() {
+      const dept = document.getElementById('filter_dept').value;
+      const cat = document.getElementById('filter_cat').value;
+      const subcat = document.getElementById('filter_subcat').value;
+      const timeDim = document.getElementById('product_time_dim').value;
+      const period = document.getElementById('product_period').value;
+
+      console.log('loadProductData called with:', { dept, cat, subcat, timeDim, period });
+
+      // 部门汇总
+      try {
+        let deptUrl = `${API}/sales/by-department`;
+        const deptParams = [];
+        if (timeDim) deptParams.push(`timeDimension=${timeDim}`);
+        if (period) deptParams.push(`period=${period}`);
+        if (deptParams.length) deptUrl += '?' + deptParams.join('&');
+        
+        console.log('Fetching dept:', deptUrl);
+        const deptRes = await authFetch(deptUrl).then(r => r.json());
+        console.log('Dept response:', deptRes);
+        if (deptRes.success && deptRes.data) {
+          deptData = deptRes.data.filter(d => d.department);
+        } else {
+          deptData = [];
+        }
+      } catch (e) { 
+        console.error('Load dept data error:', e); 
+        deptData = [];
+      }
+      
+      // 渲染部门数据
+      try {
+        renderDeptChart();
+        renderDeptTable();
+      } catch (e) {
+        console.error('Render dept error:', e);
+      }
+
+      // 商品明细
+      try {
+        let prodUrl = `${API}/sales/products?department=${encodeURIComponent(dept)}&category=${encodeURIComponent(cat)}&subcategory=${encodeURIComponent(subcat)}`;
+        if (timeDim) prodUrl += `&timeDimension=${timeDim}`;
+        if (period) prodUrl += `&period=${period}`;
+        
+        console.log('Fetching products:', prodUrl);
+        const prodRes = await authFetch(prodUrl).then(r => r.json());
+        console.log('Products response:', prodRes);
+        if (prodRes.success && prodRes.data) {
+          productData = prodRes.data;
+        } else {
+          productData = [];
+        }
+      } catch (e) { 
+        console.error('Load products error:', e); 
+        productData = [];
+      }
+      
+      // 渲染商品数据
+      try {
+        renderProductTable();
+      } catch (e) {
+        console.error('Render products error:', e);
+      }
+
+      // 更新KPI（如果有筛选条件）
+      try {
+        await updateFilteredKPI(dept, cat, subcat, timeDim, period);
+      } catch (e) {
+        console.error('Update KPI error:', e);
+      }
+      
+      updateProductActiveFilters();
+    }
+
+    // 根据筛选条件更新KPI
+    async function updateFilteredKPI(dept, cat, subcat, timeDim, period) {
+      // 如果没有任何筛选，不需要更新KPI
+      if (dept === 'all' && cat === 'all' && subcat === 'all' && !timeDim && !period) {
+        return;
+      }
+      
+      try {
+        // 使用已加载的productData计算KPI
+        if (productData && productData.length) {
+          const totalTySales = productData.reduce((sum, d) => sum + (toNum(d.ty_sales) || 0), 0);
+          const totalLySales = productData.reduce((sum, d) => sum + (toNum(d.ly_sales) || 0), 0);
+          const totalTyQty = productData.reduce((sum, d) => sum + (toNum(d.ty_qty) || 0), 0);
+          const itemCount = productData.length;
+          
+          document.getElementById('kpi_ty_sales').textContent = fmtMoney(totalTySales);
+          document.getElementById('kpi_ly_sales').textContent = fmtMoney(totalLySales);
+          const yoy = totalLySales ? ((totalTySales - totalLySales) / totalLySales * 100) : 0;
+          document.getElementById('kpi_yoy').innerHTML = fmtGrowth(yoy);
+          document.getElementById('kpi_qty').textContent = fmt(totalTyQty);
+          document.getElementById('kpi_items').textContent = fmt(itemCount) + ' (筛选)';
+        }
+      } catch (e) {
+        console.error('Update filtered KPI error:', e);
+      }
+    }
+
+    function renderDeptChart() {
+      const ctx = document.getElementById('deptChart').getContext('2d');
+      if (deptChart) deptChart.destroy();
+      const colors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16'];
+      const chartData = deptData.slice(0, 8).map(d => toNum(d.ty_sales) || 0);
+      deptChart = new Chart(ctx, {
+        type: 'doughnut',
+        data: { labels: deptData.slice(0, 8).map(d => d.department?.substring(0, 20)), datasets: [{ data: chartData, backgroundColor: colors }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { boxWidth: 12, font: { size: 10 } } } } }
+      });
+    }
+
+    function renderDeptTable() {
+      const tbody = document.getElementById('dept_table');
+      if (!deptData || !deptData.length) { 
+        tbody.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-gray-400">暂无数据</td></tr>'; 
+        return; 
+      }
+      tbody.innerHTML = deptData.map(d => {
+        const deptId = d.dept_id || d.department || '';
+        const escapedDeptId = deptId.toString().replace(/'/g, "\\'");
+        const tySales = toNum(d.ty_sales) || 0;
+        const lySales = toNum(d.ly_sales) || 0;
+        const itemCount = toNum(d.item_count) || 0;
+        return `<tr class="border-t hover:bg-gray-50 cursor-pointer" onclick="filterByDept('${escapedDeptId}')">
+          <td class="p-2 font-medium text-blue-600 hover:underline truncate max-w-[200px]" title="${d.department}">${d.department || '-'}</td>
+          <td class="p-2 text-right font-semibold">${fmtMoney(tySales)}</td>
+          <td class="p-2 text-right text-gray-500">${fmtMoney(lySales)}</td>
+          <td class="p-2 text-right">${fmt(itemCount)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    function filterByDept(deptName) {
+      const select = document.getElementById('filter_dept');
+      // 找到匹配的选项
+      for (let i = 0; i < select.options.length; i++) {
+        if (select.options[i].value === deptName) {
+          select.value = deptName;
+          onDeptChange();
+          return;
+        }
+      }
+      // 如果没找到，尝试添加并选择
+      select.value = deptName;
+      onDeptChange();
+    }
+
+    function renderProductTable() {
+      const tbody = document.getElementById('product_table');
+      if (!productData || !productData.length) { 
+        tbody.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-gray-400">暂无数据</td></tr>'; 
+        return; 
+      }
+      tbody.innerHTML = productData.map(d => {
+        const tySales = toNum(d.ty_sales) || 0;
+        const lySales = toNum(d.ly_sales) || 0;
+        const yoyGrowth = toNum(d.yoy_growth);
+        return `<tr class="border-t hover:bg-gray-50">
+          <td class="p-2 font-mono text-xs">${d.wm_item_nbr}</td>
+          <td class="p-2 truncate max-w-[150px]" title="${d.item_name || ''}">${d.item_name || '-'}</td>
+          <td class="p-2 text-gray-600 text-xs truncate max-w-[100px]" title="${d.department || ''}">${d.department || '-'}</td>
+          <td class="p-2 text-gray-600 text-xs truncate max-w-[100px]" title="${d.category || ''}">${d.category || '-'}</td>
+          <td class="p-2 text-right font-semibold text-blue-600">${fmtMoney(tySales)}</td>
+          <td class="p-2 text-right text-gray-500">${fmtMoney(lySales)}</td>
+          <td class="p-2 text-right">${fmtGrowth(yoyGrowth)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    function updateProductActiveFilters() {
+      const container = document.getElementById('product_active_filters');
+      const deptSel = document.getElementById('filter_dept');
+      const catSel = document.getElementById('filter_cat');
+      const subcatSel = document.getElementById('filter_subcat');
+      const timeDim = document.getElementById('product_time_dim').value;
+      const period = document.getElementById('product_period').value;
+      let badges = [];
+      if (deptSel.value !== 'all') badges.push(`<span class="filter-badge">🏢 ${deptSel.options[deptSel.selectedIndex].text}</span>`);
+      if (catSel.value !== 'all') badges.push(`<span class="filter-badge">📦 ${catSel.options[catSel.selectedIndex].text}</span>`);
+      if (subcatSel.value !== 'all') badges.push(`<span class="filter-badge">🔖 ${subcatSel.options[subcatSel.selectedIndex].text}</span>`);
+      if (timeDim && period) badges.push(`<span class="filter-badge">📆 ${period}</span>`);
+      container.innerHTML = badges.length ? badges.join('') : '<span class="text-gray-400 text-xs">未设置筛选条件</span>';
+    }
+
+    function clearAllProductFilters() {
+      document.getElementById('filter_dept').value = 'all';
+      document.getElementById('filter_cat').innerHTML = '<option value="all">全部</option>';
+      document.getElementById('filter_subcat').innerHTML = '<option value="all">全部</option>';
+      document.getElementById('product_time_dim').value = '';
+      document.getElementById('product_period').value = '';
+      document.getElementById('product_period').disabled = true;
+      // 重新加载原始KPI
+      loadSummary();
+      loadProductData();
+    }
+
+    // ==================== 库存和订单 ====================
+    async function loadInventoryData() {
+      try {
+        const res = await authFetch(`${API}/inventory`).then(r => r.json());
+        if (res.success && res.data) { inventoryData = res.data; renderInventoryTable(); }
+      } catch (e) { console.error(e); }
+    }
+
+    function renderInventoryTable() {
+      const tbody = document.getElementById('inventory_table');
+      if (!inventoryData || !inventoryData.length) { tbody.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-gray-400">暂无数据</td></tr>'; return; }
+      tbody.innerHTML = inventoryData.map(d => {
+        const onHand = toNum(d.on_hand_qty) || 0;
+        const inTransit = toNum(d.in_transit_qty) || 0;
+        const onOrder = toNum(d.on_order_qty) || 0;
+        return `<tr class="border-t hover:bg-gray-50">
+          <td class="p-2 font-mono text-xs">${d.wm_item_nbr}</td>
+          <td class="p-2 truncate max-w-[150px]">${d.item_name || '-'}</td>
+          <td class="p-2 text-gray-600 text-xs">${d.department || '-'}</td>
+          <td class="p-2 text-gray-600 text-xs">${d.category || '-'}</td>
+          <td class="p-2 text-right font-semibold">${fmt(onHand)}</td>
+          <td class="p-2 text-right text-blue-600">${fmt(inTransit)}</td>
+          <td class="p-2 text-right text-purple-600">${fmt(onOrder)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    async function loadOrdersData() {
+      try {
+        const res = await authFetch(`${API}/orders/stats`).then(r => r.json());
+        if (res.success && res.data && res.data.length) {
+          ordersStatsData = res.data.filter(d => d.status && d.order_count > 0).slice(0, 6);
+          renderOrdersChart();
+          renderOrdersStats();
+        }
+      } catch (e) { console.error(e); }
+    }
+
+    function renderOrdersChart() {
+      const ctx = document.getElementById('ordersChart').getContext('2d');
+      if (ordersChart) ordersChart.destroy();
+      const colors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
+      const chartData = ordersStatsData.map(d => toNum(d.order_count) || 0);
+      ordersChart = new Chart(ctx, {
+        type: 'doughnut',
+        data: { labels: ordersStatsData.map(d => d.status?.substring(0, 15)), datasets: [{ data: chartData, backgroundColor: colors }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } } }
+      });
+    }
+
+    function renderOrdersStats() {
+      document.getElementById('orders_stats').innerHTML = ordersStatsData.map(d => {
+        const orderCount = toNum(d.order_count) || 0;
+        const totalQty = toNum(d.total_quantity) || 0;
+        return `<div class="p-4 rounded-lg bg-gray-50">
+          <p class="text-xs text-gray-500 truncate">${d.status}</p>
+          <p class="text-lg font-bold">${fmt(orderCount)}</p>
+          <p class="text-xs text-gray-400">数量: ${fmt(totalQty)}</p>
+        </div>`;
+      }).join('');
+    }
+
+    // ==================== 数据加载 ====================
+    async function loadSummary() {
+      try {
+        const [salesRes, invRes] = await Promise.all([
+          authFetch(`${API}/sales/summary`).then(r => r.json()),
+          authFetch(`${API}/inventory/summary`).then(r => r.json())
+        ]);
+        if (salesRes.success && salesRes.data) {
+          const d = salesRes.data;
+          const totalSales = toNum(d.total_sales) || 0;
+          const lyTotalSales = toNum(d.ly_total_sales) || 0;
+          document.getElementById('kpi_ty_sales').textContent = fmtMoney(totalSales);
+          document.getElementById('kpi_ly_sales').textContent = fmtMoney(lyTotalSales);
+          const yoy = lyTotalSales ? ((totalSales - lyTotalSales) / lyTotalSales * 100) : 0;
+          document.getElementById('kpi_yoy').innerHTML = fmtGrowth(yoy);
+          document.getElementById('kpi_qty').textContent = fmt(d.total_quantity);
+          document.getElementById('kpi_items').textContent = fmt(d.item_count);
+          document.getElementById('kpi_stores').textContent = fmt(d.store_count);
+        }
+        if (invRes.success && invRes.data) {
+          document.getElementById('kpi_inventory').textContent = fmt(invRes.data.total_on_hand);
+          document.getElementById('kpi_inv_value').textContent = fmtMoney(invRes.data.inventory_value);
+        }
+        document.getElementById('connection_status').className = 'px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700';
+        document.getElementById('connection_status').textContent = '✓ API 已连接';
+      } catch (e) {
+        console.error('API connection error:', e);
+        document.getElementById('connection_status').className = 'px-3 py-1 rounded-full text-xs font-medium bg-red-100 text-red-700';
+        document.getElementById('connection_status').textContent = '✕ API 连接失败';
+      }
+    }
+
+    async function loadAllData() {
+      document.getElementById('update_time').textContent = '加载中...';
+      await loadPeriods('week', 'time_period');
+      await Promise.all([
+        loadSummary(),
+        loadSalesData(),
+        loadTop20Products(),
+        loadDepartments(),
+        loadProductData(),
+        loadInventoryData(),
+        loadOrdersData()
+      ]);
+      document.getElementById('update_time').textContent = '更新: ' + new Date().toLocaleString('zh-CN');
+      updateTimeActiveFilters();
+    }
+
+    // ==================== 导出功能 ====================
+    function exportToExcel() {
+      const wb = XLSX.utils.book_new();
+      if (salesData.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(salesData.map(d => ({ '时间段': d.period, 'TY销售额': d.ty_sales, 'LY销售额': d.ly_sales, 'TY数量': d.ty_qty, 'LY数量': d.ly_qty }))), '时间维度销售');
+      if (top20Data.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(top20Data.map((d, i) => ({ '排名': i + 1, '商品编号': d.wm_item_nbr, '商品名称': d.item_name, 'TY销售额': d.ty_sales, 'LY销售额': d.ly_sales, '同比增长%': d.yoy_growth }))), 'TOP20产品');
+      if (deptData.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(deptData.map(d => ({ '部门': d.department, 'TY销售额': d.ty_sales, 'LY销售额': d.ly_sales, '商品数': d.item_count }))), '部门汇总');
+      if (productData.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(productData.map(d => ({ '商品编号': d.wm_item_nbr, '商品名称': d.item_name, '部门': d.department, '大类': d.category, 'TY销售额': d.ty_sales, 'LY销售额': d.ly_sales, '同比增长%': d.yoy_growth }))), '商品明细');
+      if (inventoryData.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(inventoryData.map(d => ({ '商品编号': d.wm_item_nbr, '商品名称': d.item_name, '部门': d.department, '大类': d.category, '在手库存': d.on_hand_qty, '在途库存': d.in_transit_qty, '在单库存': d.on_order_qty }))), '库存');
+      if (ordersStatsData.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ordersStatsData.map(d => ({ '订单状态': d.status, '订单数': d.order_count, '总数量': d.total_quantity }))), '订单统计');
+      XLSX.writeFile(wb, `Walmart_Luminate_报表_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    }
+
+    function exportTop20() { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(top20Data.map((d, i) => ({ '排名': i + 1, '商品编号': d.wm_item_nbr, '商品名称': d.item_name, 'TY销售额': d.ty_sales, '同比增长%': d.yoy_growth }))), 'TOP20产品'); XLSX.writeFile(wb, `TOP20产品_${new Date().toISOString().slice(0, 10)}.xlsx`); }
+    function exportTimeSales() { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(salesData.map(d => ({ '时间段': d.period, 'TY销售额': d.ty_sales, 'LY销售额': d.ly_sales, 'TY数量': d.ty_qty, 'LY数量': d.ly_qty }))), '时间维度销售'); XLSX.writeFile(wb, `时间维度销售_${new Date().toISOString().slice(0, 10)}.xlsx`); }
+    function exportDeptSummary() { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(deptData.map(d => ({ '部门': d.department, 'TY销售额': d.ty_sales, 'LY销售额': d.ly_sales, '商品数': d.item_count }))), '部门汇总'); XLSX.writeFile(wb, `部门汇总_${new Date().toISOString().slice(0, 10)}.xlsx`); }
+    function exportProductDetail() { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(productData.map(d => ({ '商品编号': d.wm_item_nbr, '商品名称': d.item_name, '部门': d.department, '大类': d.category, 'TY销售额': d.ty_sales, 'LY销售额': d.ly_sales, '同比增长%': d.yoy_growth }))), '商品明细'); XLSX.writeFile(wb, `商品明细_${new Date().toISOString().slice(0, 10)}.xlsx`); }
+    function exportInventory() { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(inventoryData.map(d => ({ '商品编号': d.wm_item_nbr, '商品名称': d.item_name, '部门': d.department, '在手库存': d.on_hand_qty, '在途库存': d.in_transit_qty, '在单库存': d.on_order_qty }))), '库存'); XLSX.writeFile(wb, `库存明细_${new Date().toISOString().slice(0, 10)}.xlsx`); }
+
+    // 初始化
+    checkAuth();
+  </script>
+</body>
+</html>
